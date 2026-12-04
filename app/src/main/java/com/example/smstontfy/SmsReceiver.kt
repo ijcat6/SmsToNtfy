@@ -3,7 +3,9 @@ package com.example.smstontfy
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.provider.Telephony
+import android.telephony.SubscriptionManager
 import android.util.Log
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -22,7 +24,6 @@ class SmsReceiver : BroadcastReceiver() {
         val messages = Telephony.Sms.Intents.getMessagesFromIntent(intent)
         if (messages.isNullOrEmpty()) return
 
-        // 拼接长短信分片
         val sender = messages[0].displayOriginatingAddress ?: "未知号码"
         val timestamp = messages[0].timestampMillis
         val content = buildString {
@@ -31,31 +32,37 @@ class SmsReceiver : BroadcastReceiver() {
             }
         }
 
-        // 兼容不同厂商 ROM 的双卡槽字段
-        val extras = intent.extras
-        val slotIndex = when {
-            extras == null -> -1
-            extras.containsKey("android.telephony.extra.SLOT_INDEX") ->
-                extras.getInt("android.telephony.extra.SLOT_INDEX", -1)
-            extras.containsKey("slot") -> extras.getInt("slot", -1)
-            extras.containsKey("simId") -> extras.getInt("simId", -1)
-            else -> -1
+        val sim1Name = prefs.getString(MainActivity.KEY_SIM1_NAME, "").orEmpty().trim().ifEmpty { "SIM1" }
+        val sim2Name = prefs.getString(MainActivity.KEY_SIM2_NAME, "").orEmpty().trim().ifEmpty { "SIM2" }
+        val sim1Tags = prefs.getString(MainActivity.KEY_SIM1_TAGS, MainActivity.DEFAULT_SIM1_TAGS).orEmpty()
+        val sim2Tags = prefs.getString(MainActivity.KEY_SIM2_TAGS, MainActivity.DEFAULT_SIM2_TAGS).orEmpty()
+        val sim1Priority = prefs.getString(MainActivity.KEY_SIM1_PRIORITY, MainActivity.DEFAULT_PRIORITY).orEmpty()
+        val sim2Priority = prefs.getString(MainActivity.KEY_SIM2_PRIORITY, MainActivity.DEFAULT_PRIORITY).orEmpty()
+        val template = prefs.getString(MainActivity.KEY_TITLE_TEMPLATE, "").orEmpty()
+
+        val slotIndex = resolveSlotIndex(intent)
+        val (simLabel, tags, priority) = when (slotIndex) {
+            0 -> Triple(sim1Name, sim1Tags, sim1Priority)
+            1 -> Triple(sim2Name, sim2Tags, sim2Priority)
+            else -> Triple(
+                if (slotIndex > 1) "SIM${slotIndex + 1}" else "未知卡",
+                "envelope",
+                MainActivity.DEFAULT_PRIORITY
+            )
         }
-        val simTag = if (slotIndex >= 0) "[SIM${slotIndex + 1}] " else ""
 
         val timeStr = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
             .format(Date(timestamp))
-        val title = "${simTag}短信: $sender"
-        val body = "$content\n\n时间: $timeStr"
+        val title = MainActivity.buildTitle(template, simLabel, sender)
+        val body = "$content\n\n发件人: $sender\n时间: $timeStr"
 
         val pendingResult = goAsync()
         Thread {
             try {
-                // 首次发送失败时等待 1.5 秒后重试一次（总时长安全低于 10s ANR 阈值）
-                var result = NtfySender.send(url, token, title, body)
+                var result = NtfySender.send(url, token, title, body, tags, priority)
                 if (result.isFailure) {
                     Thread.sleep(1500)
-                    result = NtfySender.send(url, token, title, body)
+                    result = NtfySender.send(url, token, title, body, tags, priority)
                 }
                 result.onFailure {
                     Log.e("SmsReceiver", "ntfy 转发失败", it)
@@ -66,5 +73,32 @@ class SmsReceiver : BroadcastReceiver() {
                 pendingResult.finish()
             }
         }.start()
+    }
+
+    private fun resolveSlotIndex(intent: Intent): Int {
+        val extras = intent.extras ?: return -1
+        val slotKeys = arrayOf(
+            "android.telephony.extra.SLOT_INDEX",
+            "slot",
+            "phone",
+            "simId"
+        )
+        for (key in slotKeys) {
+            if (extras.containsKey(key)) {
+                val idx = extras.getInt(key, -1)
+                if (idx >= 0) return idx
+            }
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val subId = extras.getInt(
+                "android.telephony.extra.SUBSCRIPTION_INDEX",
+                extras.getInt("subscription", -1)
+            )
+            if (subId >= 0) {
+                val idx = SubscriptionManager.getSlotIndex(subId)
+                if (idx >= 0) return idx
+            }
+        }
+        return -1
     }
 }

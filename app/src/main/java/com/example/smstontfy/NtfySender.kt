@@ -6,10 +6,27 @@ import java.net.URL
 
 object NtfySender {
 
-    fun send(topicUrl: String, token: String, title: String, body: String): Result<Int> {
+    private val VALID_PRIORITIES = setOf("1", "2", "3", "4", "5")
+
+    fun send(
+        topicUrl: String,
+        token: String,
+        title: String,
+        body: String,
+        tags: String = "envelope",
+        priority: String = "3"
+    ): Result<Int> {
         if (topicUrl.isBlank()) {
             return Result.failure(IllegalArgumentException("未配置 ntfy 地址"))
         }
+
+        val cleanTags = tags
+            .replace('，', ',')
+            .split(',')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .joinToString(",")
+        val cleanPriority = priority.trim().takeIf { it in VALID_PRIORITIES } ?: "3"
 
         var conn: HttpURLConnection? = null
         return try {
@@ -20,7 +37,10 @@ object NtfySender {
                 doOutput = true
                 setRequestProperty("Content-Type", "text/plain; charset=utf-8")
                 setRequestProperty("Title", encodeRfc2047(title))
-                setRequestProperty("Tags", "envelope")
+                setRequestProperty("Priority", cleanPriority)
+                if (cleanTags.isNotEmpty()) {
+                    setRequestProperty("Tags", cleanTags)
+                }
                 if (token.isNotBlank()) {
                     setRequestProperty("Authorization", "Bearer ${token.trim()}")
                 }
@@ -36,7 +56,7 @@ object NtfySender {
                 Result.success(code)
             } else {
                 val err = conn.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
-                Result.failure(RuntimeException("HTTP $code: $err"))
+                Result.failure(RuntimeException("HTTP $code:$err"))
             }
         } catch (e: Exception) {
             Result.failure(e)
