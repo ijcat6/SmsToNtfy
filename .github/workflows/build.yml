@@ -11,8 +11,8 @@ jobs:
 
     steps:
       - name: Checkout code
-             env:
-             GH_TOKEN: ${{ github.token }}
+        env:
+           GH_TOKEN: ${{ github.token }}
         run: |
             HOST="${GITHUB_SERVER_URL#https://}"
             git -c "url.https://x-access-token:${GH_TOKEN}@${HOST}/.insteadOf=https://${HOST}/" \
