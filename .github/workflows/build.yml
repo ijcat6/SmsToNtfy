@@ -11,9 +11,12 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ github.ref_name }}
+             env:
+             GH_TOKEN: ${{ github.token }}
+        run: |
+            HOST="${GITHUB_SERVER_URL#https://}"
+            git -c "url.https://x-access-token:${GH_TOKEN}@${HOST}/.insteadOf=https://${HOST}/" \
+            clone --depth 1 --branch "${GITHUB_REF_NAME}" "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git" .
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
